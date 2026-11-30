@@ -22,7 +22,8 @@ public interface ICalendar
 /// <summary>Your Outlook calendar and work plan, through Microsoft Graph (Calendars.ReadWrite).
 ///
 /// <para><b>An entry is calendar-work-location's only if it carries its extended property</b> (a hidden single-value MAPI
-/// property: the day it stands for), plus a second holding a hash of what was written. The calendar is the only
+/// property: the first day it stands for), plus a second holding a hash of what was written and a third the span (its
+/// first and last day). The calendar is the only
 /// record: there's no local list, so a lost state file is harmless and an entry deleted by hand is written again at
 /// the next run. Nothing without the property is ever changed or deleted.</para>
 ///
@@ -33,6 +34,10 @@ public sealed class GraphCalendar(GraphClient graph, TimeZoneInfo zone) : ICalen
     public const string PropertySet = "{6f1d0c2e-9a7b-4d55-b3a1-0c5e8f2d4a17}";   // the tool's own; never change it (named before the tool became calendar-work-location: renaming it would orphan every entry already written)
     public const string DayProp = $"String {PropertySet} Name work-location.day";
     public const string HashProp = $"String {PropertySet} Name work-location.hash";
+    /// <summary>The days an entry stands for, "yyyy-MM-dd/yyyy-MM-dd" (first and last, inclusive; 0.9.0). The day property
+    /// is still written (the first day), so an entry is recognised by a build that reads only that; an entry with the day
+    /// property alone stands for that one day.</summary>
+    public const string SpanProp = $"String {PropertySet} Name work-location.span";
 
     private const string Select = "subject,start,end,isAllDay,showAs,categories,isOrganizer,attendees,isCancelled,responseStatus";
 
@@ -80,7 +85,7 @@ public sealed class GraphCalendar(GraphClient graph, TimeZoneInfo zone) : ICalen
 
     public IReadOnlyList<CalEvent> Events(DateOnly first, DateOnly last)
     {
-        var expand = Uri.EscapeDataString($"singleValueExtendedProperties($filter=id eq '{DayProp}' or id eq '{HashProp}')");
+        var expand = Uri.EscapeDataString($"singleValueExtendedProperties($filter=id eq '{DayProp}' or id eq '{HashProp}' or id eq '{SpanProp}')");
         var url = $"/me/calendarView?startDateTime={Utc(first)}&endDateTime={Utc(last.AddDays(1))}&$select={Select}&$expand={expand}&$top=250";
         return graph.PagesAsync(url, Scopes, Headers).ToBlockingEnumerable().OfType<JsonObject>().Select(Read).ToList();
     }
@@ -102,14 +107,16 @@ public sealed class GraphCalendar(GraphClient graph, TimeZoneInfo zone) : ICalen
     public void Delete(string id) =>
         graph.RequestAsync($"/me/events/{Uri.EscapeDataString(id)}", HttpMethod.Delete, null, Scopes, Headers).GetAwaiter().GetResult();
 
-    /// <summary>The body with calendar-work-location's properties: the day, and the hash of what's written.</summary>
+    /// <summary>The body with calendar-work-location's properties: the first day, the hash of what's written, and the
+    /// span (first and last day).</summary>
     public static JsonObject Stamped(JsonObject body)
     {
         var output = (JsonObject)body.DeepClone();
-        var day = ((string)body["start"]!["dateTime"]!)[..10];
+        var (first, last) = Planner.SpanOf(body);
         output["singleValueExtendedProperties"] = new JsonArray(
-            new JsonObject { ["id"] = DayProp, ["value"] = day },
-            new JsonObject { ["id"] = HashProp, ["value"] = Planner.Digest(body) });
+            new JsonObject { ["id"] = DayProp, ["value"] = first.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) },
+            new JsonObject { ["id"] = HashProp, ["value"] = Planner.Digest(body) },
+            new JsonObject { ["id"] = SpanProp, ["value"] = Planner.SpanValue(first, last) });
         return output;
     }
 
@@ -120,8 +127,16 @@ public sealed class GraphCalendar(GraphClient graph, TimeZoneInfo zone) : ICalen
             foreach (var p in list.OfType<JsonObject>())
                 if (Text(p, "id") is { } id)
                     props[id] = Text(p, "value") ?? "";
-        DateOnly? owned = props.TryGetValue(DayProp, out var d)
-                          && DateOnly.TryParseExact(d, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) ? day : null;
+        DateOnly? owned = props.TryGetValue(DayProp, out var d) && Date(d) is { } day ? day : null;
+        DateOnly? ownedLast = null;
+        // The span, when it's there and agrees with the day property (an entry rewritten by a build that writes only the day
+        // property stands for that day); else the entry stands for its day alone.
+        if (props.TryGetValue(SpanProp, out var span) && span.Split('/') is [var a, var b] && Date(a) is { } spanFirst
+            && Date(b) is { } spanLast && spanLast >= spanFirst && (owned is null || owned == spanFirst))
+        {
+            owned = spanFirst;
+            ownedLast = spanLast;
+        }
         return new CalEvent(Text(o, "id") ?? "", Text(o, "subject") ?? "", Time(o["start"]), Time(o["end"]),
             Flag(o, "isAllDay"), Text(o, "showAs") ?? "unknown",
             (o["categories"] as JsonArray)?.Select(c => c?.GetValue<string>() ?? "").Where(c => c.Length > 0).ToList() ?? [],
@@ -131,9 +146,13 @@ public sealed class GraphCalendar(GraphClient graph, TimeZoneInfo zone) : ICalen
             (o["responseStatus"] as JsonObject) is { } r ? Text(r, "response") : null)
         {
             OwnedDay = owned,
+            OwnedLast = owned is null ? null : ownedLast ?? owned,
             Hash = props.GetValueOrDefault(HashProp, ""),
         };
     }
+
+    private static DateOnly? Date(string text) =>
+        DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) ? day : null;
 
     internal static DateTime Time(JsonNode? node)
     {

@@ -40,26 +40,42 @@ internal sealed class FakeCalendar : ICalendar
     public void Update(string id, JsonObject body)
     {
         Writes.Add($"update {Day(body)} {body["subject"]}");
-        Items.RemoveAll(e => e.Id == id);
-        Items.Add(Owned(id, body));
+        Items[Items.FindIndex(e => e.Id == id)] = Owned(id, body);
     }
 
     public void Delete(string id)
     {
         var e = Items.Single(x => x.Id == id);
-        Writes.Add($"delete {e.OwnedDay:yyyy-MM-dd} {e.Subject}");
+        Writes.Add($"delete {Days(e.OwnedDay!.Value, e.OwnedLast!.Value)} {e.Subject}");
         Items.Remove(e);
     }
 
-    private static string Day(JsonObject body) => ((string)body["start"]!["dateTime"]!)[..10];
+    /// <summary>"2026-11-23" for a day, "2026-11-23/2026-11-25" for a span.</summary>
+    private static string Day(JsonObject body)
+    {
+        var (first, last) = Planner.SpanOf(body);
+        return Days(first, last);
+    }
 
+    private static string Days(DateOnly first, DateOnly last) => first == last ? $"{first:yyyy-MM-dd}" : $"{first:yyyy-MM-dd}/{last:yyyy-MM-dd}";
+
+    /// <summary>The entry as Graph would give it back: written with the tool's properties, read as a run reads it.</summary>
     public static CalEvent Owned(string id, JsonObject body)
     {
-        var day = DateOnly.Parse(Day(body));
-        return new CalEvent(id, (string)body["subject"]!, day.ToDateTime(TimeOnly.MinValue), day.AddDays(1).ToDateTime(TimeOnly.MinValue), true,
-            (string)body["showAs"]!, body["categories"]!.AsArray().Select(c => (string)c!).ToList(), true, 0, false, "organizer")
-        { OwnedDay = day, Hash = Planner.Digest(body) };
+        var stamped = GraphCalendar.Stamped(body);
+        return GraphCalendar.Read(new JsonObject
+        {
+            ["id"] = id, ["subject"] = (string)body["subject"]!, ["isAllDay"] = true, ["showAs"] = (string)body["showAs"]!,
+            ["start"] = new JsonObject { ["dateTime"] = (string)body["start"]!["dateTime"]! + ".0000000" },
+            ["end"] = new JsonObject { ["dateTime"] = (string)body["end"]!["dateTime"]! + ".0000000" },
+            ["categories"] = body["categories"]!.DeepClone(), ["isOrganizer"] = true, ["attendees"] = new JsonArray(),
+            ["responseStatus"] = new JsonObject { ["response"] = "organizer" },
+            ["singleValueExtendedProperties"] = stamped["singleValueExtendedProperties"]!.DeepClone(),
+        });
     }
+
+    /// <summary>A one-day entry as 0.8.0 wrote it: the day property and the hash, no span.</summary>
+    public static CalEvent OldOwned(string id, JsonObject body) => Owned(id, body) with { OwnedLast = null };
 
     public void Day(string date, string location) =>
         Plan.Add(new Segment(DateTime.Parse(date + "T09:00"), DateTime.Parse(date + "T17:00"), location));
@@ -82,9 +98,11 @@ public sealed class WorkLocationTests : IDisposable
     private readonly FakeCalendar calendar = new();
     private DateTime now = new(2026, 11, 23, 8, 0, 0);   // a Monday
 
+    // One entry a day: these are 0.8.0's tests, unchanged, so join_days = "off" behaves as 0.8.0 did (SpanTests has "week").
     private const string Settings = """
         time_zone = "GMT Standard Time"
         weeks_ahead = 1
+        join_days = "off"
         [office]
         title = "Working from SBP"
         categories = ["SBP"]

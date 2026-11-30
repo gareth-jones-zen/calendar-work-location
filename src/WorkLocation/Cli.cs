@@ -158,26 +158,50 @@ public static class Cli
             return 0;
         }
         var (first, last) = Period(config, host);
+        var week = config.JoinDays == JoinDays.Week;
+        if (week)
+            last = Planner.EndOfWeek(last);   // the last week's entries written whole, not grown a day at a time
         var calendar = host.Calendar(config);
         var workPlan = calendar.WorkPlan(first, last);
         var events = calendar.Events(first, last);
+        // An entry of its own reaching past the period (the period was shortened since, or join_days changed) is planned to
+        // its last day, so its days are decided rather than dropped.
+        var reach = events.Where(e => e.OwnedDay is not null && e.OwnedDay <= last && e.OwnedLast > last)
+            .Select(e => e.OwnedLast!.Value).DefaultIfEmpty(last).Max();
+        if (reach > last)
+        {
+            last = reach < last.AddDays(7) ? reach : last.AddDays(7);
+            workPlan = calendar.WorkPlan(first, last);
+            events = calendar.Events(first, last);
+        }
         var plans = Planner.Plan(config, workPlan, events, first, last);
 
-        var weekdays = plans.Count(p => p.Day.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday));
+        var weekdays = Enumerable.Range(0, last.DayNumber - first.DayNumber + 1)
+            .Count(n => first.AddDays(n).DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday));
         if (workPlan.Count == 0 && weekdays > 0 && plans.Any(p => p.Action == Action.Delete))
             throw new SafetyStop($"Your work plan came back empty for {first:dd/MM} to {last:dd/MM}, so nothing was changed "
                                  + "(it would have removed entries). Set one in Outlook, or turn calendar-work-location off.");
-        var deletes = plans.Count(p => p.Action == Action.Delete);
+        // An entry merged into a longer one isn't counted: each of its days keeps an entry.
+        var deletes = plans.Count(p => p.Action == Action.Delete && !p.Merged);
         if (deletes > config.MaxDeletes)
             throw new SafetyStop($"A run would remove {deletes} entries, more than max_deletes ({config.MaxDeletes}), so nothing was "
                                  + "changed. Check `calendar-work-location plan`; raise max_deletes if it's right.");
 
         if (show)
+        {
+            var width = plans.Max(p => Planner.Span(p.First, p.Last).Length);
             foreach (var p in plans)
-                host.Out.WriteLine(Line(p, dryRun));
+                host.Out.WriteLine(Line(p, dryRun, width));
+        }
 
+        // One entry a day: removals, updates, then additions. Joined: updates and additions first, so no day is left
+        // without an entry part way through, then removals (an unconfirmed addition stops the run before them, and the
+        // next run reads the calendar back).
+        int Order(Action a) => week
+            ? a == Action.Update ? 0 : a == Action.Create ? 1 : 2
+            : a == Action.Delete ? 0 : a == Action.Update ? 1 : 2;
         var counts = new Dictionary<Action, int>();
-        foreach (var p in plans.OrderBy(p => p.Action == Action.Delete ? 0 : p.Action == Action.Update ? 1 : 2))
+        foreach (var p in plans.OrderBy(p => Order(p.Action)))
         {
             if (p.Action is Action.Keep or Action.Skip)
                 continue;
@@ -193,14 +217,16 @@ public static class Cli
             {
                 // It may have landed: not sent again. The next run reads the calendar back by the stamp, so it is
                 // kept if it did, and written if it didn't. The run stops here and fails, through Failed.
-                log($"couldn't confirm: {p.Action.ToString().ToLowerInvariant()} {p.Day:yyyy-MM-dd} \"{(string?)p.Want?["subject"] ?? p.Have?.Subject}\" "
+                log($"couldn't confirm: {p.Action.ToString().ToLowerInvariant()} {Planner.LogSpan(p.First, p.Last)} \"{(string?)p.Want?["subject"] ?? p.Have?.Subject}\" "
                     + "may have gone; not sent again, and the next run reads the calendar back to check");
                 Activity.Changed(config, host.Now, log, p, p.Have?.Id, unconfirmed: true);
                 throw;
             }
         }
+        var merged = plans.Count(p => p.Action == Action.Delete && p.Merged);
         var summary = $"{first:dd/MM} to {last:dd/MM}: {counts.GetValueOrDefault(Action.Create)} to add, "
-                      + $"{counts.GetValueOrDefault(Action.Update)} to update, {counts.GetValueOrDefault(Action.Delete)} to remove, "
+                      + $"{counts.GetValueOrDefault(Action.Update)} to update, {counts.GetValueOrDefault(Action.Delete)} to remove"
+                      + (merged > 0 ? $" ({merged} merged)" : "") + ", "
                       + $"{plans.Count(p => p.Action == Action.Keep && p.Have is not null)} unchanged";
         if (dryRun)
             host.Out.WriteLine(summary + " (nothing changed)");
@@ -212,39 +238,44 @@ public static class Cli
         return 0;
     }
 
-    /// <summary>Makes one day's change; the entry's id.</summary>
-    private static string? Write(ICalendar calendar, DayPlan p, System.Action<string> log)
+    /// <summary>Makes one entry's change; the entry's id.</summary>
+    private static string? Write(ICalendar calendar, EntryPlan p, System.Action<string> log)
     {
+        var days = Planner.LogSpan(p.First, p.Last);
         switch (p.Action)
         {
             case Action.Delete:
                 calendar.Delete(p.Have!.Id);
-                log($"removed {p.Day:yyyy-MM-dd} \"{p.Have.Subject}\" ({p.Why})");
+                log($"removed {days} \"{p.Have.Subject}\" ({p.Why})");
                 return p.Have.Id;
             case Action.Update:
                 calendar.Update(p.Have!.Id, p.Want!);
-                log($"updated {p.Day:yyyy-MM-dd} \"{p.Want!["subject"]}\" ({p.Why})");
+                log($"updated {days} \"{p.Want!["subject"]}\" ({p.Why})");
                 return p.Have.Id;
             case Action.Create:
                 var id = calendar.Create(p.Want!);
-                log($"added {p.Day:yyyy-MM-dd} \"{p.Want!["subject"]}\" ({p.Why})");
+                log($"added {days} \"{p.Want!["subject"]}\" ({p.Why})");
                 return id;
         }
         return null;
     }
 
-    internal static string Line(DayPlan p, bool dryRun)
+    /// <summary>A plan line: the days (padded to <paramref name="width"/>), where, the entry, what a run does, and why.</summary>
+    internal static string Line(EntryPlan p, bool dryRun, int width = 10)
     {
-        var what = p.Want is { } w ? (string)w["subject"]! : "-";
+        var what = p.Want is { } w && p.Action != Action.Delete ? (string)w["subject"]! : "-";
+        var note = p.Note is { } n ? $" ({n})" : "";
         var doing = p.Action switch
         {
-            Action.Create => dryRun ? "add" : "added",
+            Action.Create => (dryRun ? "add" : "added") + note,
+            Action.Update when p.Note is not null => (dryRun ? "update" : "updated")
+                + (dryRun && p.Have!.Subject != what ? $" (now \"{p.Have.Subject}\", {p.Note})" : note),
             Action.Update => dryRun ? $"update (now \"{p.Have!.Subject}\")" : "updated",
             Action.Delete => dryRun ? $"remove \"{p.Have!.Subject}\"" : "removed",
             Action.Skip => "leave alone",
-            _ => p.Have is null ? "" : "unchanged",
+            _ => p.Have is null ? "" : "unchanged" + note,
         };
-        return $"  {p.Day.ToString("ddd dd MMM", En)}  {p.Where.ToString().ToLowerInvariant(),-9}  {Clip(what, 34),-34}  {doing,-12}  ({p.Why})".TrimEnd();
+        return $"  {Planner.Span(p.First, p.Last).PadRight(width)}  {p.Where.ToString().ToLowerInvariant(),-9}  {Clip(what, 34),-34}  {doing,-12}  ({p.Why})".TrimEnd();
     }
 
     private static string Clip(string text, int width) => text.Length <= width ? text : text[..(width - 1)] + "…";
@@ -254,18 +285,39 @@ public static class Cli
         var log = dryRun ? (_ => { }) : Logger.Create(config.LogFile, null, clock: host.Now);
         var first = DateOnly.FromDateTime(host.Now());
         var calendar = host.Calendar(config);
-        var owned = calendar.Events(first, first.AddDays(7 * 53)).Where(e => e.OwnedDay is not null).OrderBy(e => e.Start).ToList();
+        var owned = calendar.Events(first, first.AddDays(7 * 53)).Where(e => e.OwnedDay is not null && e.OwnedLast >= first)
+            .OrderBy(e => e.Start).ToList();
+        var yesterday = first.AddDays(-1);
+        var ended = 0;
         foreach (var e in owned)
         {
-            host.Out.WriteLine($"  {e.OwnedDay!.Value.ToString("ddd dd MMM", En)}  {e.Subject}");
+            var (from, to) = (e.OwnedDay!.Value, e.OwnedLast!.Value);
+            if (from < first)
+            {
+                // It began before today: its past days keep it, so it ends yesterday instead of going.
+                ended++;
+                host.Out.WriteLine($"  {Planner.Span(from, to)}  {e.Subject}  (began before today: ends yesterday)");
+                if (!dryRun)
+                {
+                    calendar.Update(e.Id, Planner.Body(config, new EntryStyle(e.Subject, e.ShowAs, e.Categories), from, yesterday, null));
+                    log($"updated {Planner.LogSpan(from, yesterday)} \"{e.Subject}\" (remove: ends yesterday)");
+                    Activity.Removed(config, host.Now, log, e, endsYesterday: true);
+                }
+                continue;
+            }
+            host.Out.WriteLine($"  {Planner.Span(from, to)}  {e.Subject}");
             if (!dryRun)
             {
                 calendar.Delete(e.Id);
-                log($"removed {e.OwnedDay:yyyy-MM-dd} \"{e.Subject}\" (remove)");
+                log($"removed {Planner.LogSpan(from, to)} \"{e.Subject}\" (remove)");
                 Activity.Removed(config, host.Now, log, e);
             }
         }
-        host.Out.WriteLine(owned.Count == 0 ? "None of its entries from today on." : $"{owned.Count} {(dryRun ? "to remove (nothing changed)" : "removed")}.");
+        var gone = owned.Count - ended;
+        host.Out.WriteLine(owned.Count == 0 ? "None of its entries from today on."
+            : $"{gone} {(dryRun ? "to remove" : "removed")}"
+              + (ended > 0 ? $", {ended} {(dryRun ? "to end" : "ended")} yesterday (begun before today)" : "")
+              + (dryRun ? " (nothing changed)." : "."));
         return 0;
     }
 

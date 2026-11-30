@@ -11,6 +11,10 @@ namespace WorkLocation;
 /// exits 2.</summary>
 public class UsageException(string message) : Exception(message);
 
+/// <summary>join_days: "week" puts consecutive days wanting the same entry, within a Monday-to-Sunday week, in one entry;
+/// "off" writes one entry a day.</summary>
+public enum JoinDays { Week, Off }
+
 /// <summary>How one kind of day's entry looks: its title, show-as and categories.</summary>
 public sealed record EntryStyle(string Title, string ShowAs, IReadOnlyList<string> Categories);
 
@@ -32,6 +36,8 @@ public sealed class Config
         "\n" +
         "enabled = true                     # false: runs do nothing (`remove` takes its entries out)\n" +
         "weeks_ahead = 4                    # today and this many weeks on\n" +
+        "# join_days = \"week\"              # \"week\": consecutive days alike in a Mon-Sun week share one entry\n" +
+        "                                   # (Mon-Wed \"Working from home\"); \"off\": one entry a day\n" +
         "\n" +
         "[schedule]                         # when the task runs (background-tools-lib's shared keys)\n" +
         "every_minutes = 15\n" +
@@ -55,7 +61,7 @@ public sealed class Config
     [
         "login_hint", "tenant", "msal_cache", "log_file", "state_file", "time_zone", "enabled", "weeks_ahead", "calendar_months_ahead",
         "every_minutes", "after_unlock_minutes", "notify", "max_deletes", "body", "office", "remote", "elsewhere", "leave",
-        "schedule", "journal_file",
+        "schedule", "journal_file", "join_days",
     ];
 
     /// <summary>The task's schedule when the settings don't give one: every 15 minutes and at logon, no unlock run.</summary>
@@ -88,6 +94,8 @@ public sealed class Config
     public int? AfterUnlockMinutes => Schedule.AfterUnlockMinutes > 0 ? Schedule.AfterUnlockMinutes : null;
     public bool Notify { get; init; } = true;
     public int MaxDeletes { get; init; } = 10;
+    /// <summary>join_days: one entry for consecutive days alike within a week (the default), or one a day.</summary>
+    public JoinDays JoinDays { get; init; } = JoinDays.Week;
     public string Body { get; init; } = "Written by calendar-work-location from your work plan and calendar. Changes made here are overwritten.";
     public required EntryStyle Office { get; init; }
     public required EntryStyle Remote { get; init; }
@@ -295,6 +303,12 @@ public sealed class Config
             DeprecatedScheduleKeys = oldScheduleKeys,
             Notify = Flag("notify", true),
             MaxDeletes = Whole("max_deletes", 10, 0, 1000),
+            JoinDays = Text(raw, "join_days", "join_days") switch
+            {
+                null or "week" => JoinDays.Week,
+                "off" => JoinDays.Off,
+                var other => throw Bad($"join_days should be \"week\" or \"off\", not \"{other}\"."),
+            },
             Body = Text(raw, "body", "body") ?? "Written by calendar-work-location from your work plan and calendar. Changes made here are overwritten.",
             Office = Style("office", Section("office"), "Working from the office"),
             Remote = Style("remote", Section("remote"), "Working from home"),

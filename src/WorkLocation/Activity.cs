@@ -17,11 +17,11 @@ internal static class Activity
 
     private static readonly CultureInfo En = CultureInfo.InvariantCulture;
 
-    /// <summary>A line for a change a run made to one day. Never throws.</summary>
-    public static void Changed(Config config, Func<DateTime> now, System.Action<string> log, DayPlan p, string? item, bool unconfirmed = false)
+    /// <summary>A line for a change a run made to one entry (its days in the subject). Never throws.</summary>
+    public static void Changed(Config config, Func<DateTime> now, System.Action<string> log, EntryPlan p, string? item, bool unconfirmed = false)
     {
         var title = p.Action == Action.Delete ? p.Have!.Subject : (string)p.Want!["subject"]!;
-        var subject = $"{title}, {p.Day.ToString("ddd d MMM yyyy", En)}";
+        var subject = $"{title}, {Planner.JournalSpan(p.First, p.Last)}";
         string why = p.Why, sensitivity = Sensitivity.Normal;
         if (p.Where is Where.Leave or Where.Elsewhere && p.Why != Planner.SecondEntry)
         {
@@ -49,16 +49,16 @@ internal static class Activity
         });
     }
 
-    /// <summary>A line for an entry `remove` took out. Never throws.</summary>
-    public static void Removed(Config config, Func<DateTime> now, System.Action<string> log, CalEvent e) =>
+    /// <summary>A line for an entry `remove` took out, or ended yesterday (one that began before today). Never throws.</summary>
+    public static void Removed(Config config, Func<DateTime> now, System.Action<string> log, CalEvent e, bool endsYesterday = false) =>
         Write(config, now, log, new JournalEntry
         {
             Tool = Tool,
-            What = "remove",
+            What = endsYesterday ? "update" : "remove",
             By = By.Hand,
-            Subject = $"{e.Subject}, {e.OwnedDay!.Value.ToString("ddd d MMM yyyy", En)}",
+            Subject = $"{e.Subject}, {Planner.JournalSpan(e.OwnedDay!.Value, e.OwnedLast!.Value)}",
             Rule = "by hand",
-            Why = "calendar-work-location remove",
+            Why = endsYesterday ? "calendar-work-location remove: ends yesterday, as it began before today" : "calendar-work-location remove",
             Item = e.Id,
             // Undone by a run, which writes every day's entry again (at once: `plan` shows what it would do).
             Undo = "calendar-work-location run",
