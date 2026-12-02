@@ -135,7 +135,7 @@ public sealed class WorkLocationTests : IDisposable
         var code = Cli.Run(["--config", path, .. args], new CliHost
         {
             Out = output, Err = errors, Env = _ => null, Now = () => now, Calendar = _ => calendar, Lock = false,
-            Notify = (title, _) => notes.Add(title),
+            Notify = (title, _) => notes.Add(title), Settle = SettleTests.Off,
         });
         return (code, output.ToString() + string.Concat(notes.Select(n => $"NOTIFIED {n}\n")), errors.ToString());
     }

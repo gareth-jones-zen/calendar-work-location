@@ -46,6 +46,7 @@ public sealed class SpanTests : IDisposable
         var code = Cli.Run(["--config", path, .. args], new CliHost
         {
             Out = output, Err = errors, Env = _ => null, Now = () => now, Calendar = _ => calendar, Lock = false, Notify = (_, _) => { },
+            Settle = SettleTests.Off,
         });
         return (code, output.ToString(), errors.ToString());
     }

@@ -116,6 +116,13 @@ last, so no day is without its entry part way through. A run that fails is logge
 notified on the third failure in a row (a run on waking can find the network not up yet), or at once for a
 sign-in or a safety stop; once only, until a run succeeds.
 
+**Just after a wake or logon (0.10.0), a network or sign-in failure is tried again quietly** (background-tools-lib's
+Settle): after 15 seconds, then every 30, until it works or `settle_minutes` (default 5) have passed. Each held try is
+one log line (`settle: held, not notified: ...`); only a failure still there after the window counts, and its log line
+and notification add when it started ("also failing since 08:44, just after waking"). At any other time a failure
+counts at once, as before. The state file is replaced with a retry if another program has it open for a moment, and a
+replace that still fails names the file.
+
 **A write that may have reached Microsoft is never resent.** Reads, updates and removals are retried on a 429, a 5xx
 or a dropped connection (an update rewrites one of its own entries, which has no attendees, so a repeat tells nobody).
 A new entry is sent once: only a 429 or a request that never connected is tried again. If adding one gets a 5xx, times
@@ -187,6 +194,7 @@ weeks_ahead = 4                   # today and this many weeks on; wins over cale
                                   # (usually shared from a base file with other calendar tools)
 notify = true                     # a notification when runs start failing
 max_deletes = 10                  # removals a run may make (a merge into a longer entry isn't counted)
+settle_minutes = 5                # optional (0.10.0; top level, usually from the base file): how long after a wake or logon a failure is retried quietly; 0 to 60, 0 off
 join_days = "week"                # "week": days in a row alike within a Mon-Sun week share one entry; "off": one a day
 body = "Written by calendar-work-location from your work plan and calendar. Changes made here are overwritten."
 
