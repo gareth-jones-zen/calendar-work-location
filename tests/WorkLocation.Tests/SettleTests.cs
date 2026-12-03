@@ -57,29 +57,30 @@ public sealed class SettleTests : IDisposable
 
     private string Log => File.Exists(Path.Combine(dir, "wl.log")) ? File.ReadAllText(Path.Combine(dir, "wl.log")) : "";
 
-    private (int Code, string Err) Run(string settings, DateTime? wokeUtc = null, int clearAfter = int.MaxValue)
+    private (int Code, string Err) Run(string settings, DateTime? wokeUtc = null, int clearAfter = int.MaxValue, bool taskLimit = false)
     {
         var path = Path.Combine(dir, "config.toml");
         File.WriteAllText(path, $"log_file = '{dir}\\wl.log'\nstate_file = '{dir}\\state.json'\n" + settings + Settings);
         var errors = new StringWriter();
         var woke = wokeUtc ?? utc.AddMinutes(-1);
+        var elapsed = TimeSpan.Zero;
+        var settling = new Settling(new FakeWakes(() => woke), () => utc, TimeSpan.Zero);
+        Task Delay(TimeSpan wait, CancellationToken _)
+        {
+            waits.Add(wait);
+            utc += wait;
+            elapsed += wait;
+            if (waits.Count >= clearAfter)
+                calendar.Fail = null;
+            return Task.CompletedTask;
+        }
         var code = Cli.Run(["--config", path, "run"], new CliHost
         {
             Out = new StringWriter(), Err = errors, Env = _ => null, Now = () => new DateTime(2026, 11, 23, 8, 0, 0), Lock = false,
             Calendar = _ => calendar, Notify = (title, lines) => notes.Add(title + ": " + string.Join(" | ", lines)),
-            Settle = new SettleOptions
-            {
-                What = "run",
-                Settling = new Settling(new FakeWakes(() => woke), () => utc, TimeSpan.Zero),
-                Delay = (wait, _) =>
-                {
-                    waits.Add(wait);
-                    utc += wait;
-                    if (waits.Count >= clearAfter)
-                        calendar.Fail = null;
-                    return Task.CompletedTask;
-                },
-            },
+            Settle = taskLimit
+                ? Cli.RunSettle(Cli.TaskTimeLimit, () => elapsed, settling, Delay)
+                : new SettleOptions { What = "run", Settling = settling, Delay = Delay },
         });
         return (code, errors.ToString());
     }
@@ -108,6 +109,18 @@ public sealed class SettleTests : IDisposable
         Assert.Contains("run failed: SignInNeededException: No cached sign-in. (also failing since", Log);
         var note = Assert.Single(notes);
         Assert.Contains("No cached sign-in. (also failing since", note);
+    }
+
+    [Fact]
+    public void Retries_stop_in_time_for_the_last_try_to_finish_inside_the_tasks_time_limit()
+    {
+        // The task stops a run after 5 minutes: nothing is held once 3 minutes (less the next wait) have gone.
+        calendar.Fail = new SignInNeededException("No cached sign-in.");
+        var (code, _) = Run("settle_minutes = 10\n", taskLimit: true);
+        Assert.Equal(2, code);
+        Assert.Equal([15, 30, 30, 30, 30, 30], waits.Select(w => (int)w.TotalSeconds));
+        Assert.Contains("run failed: SignInNeededException: No cached sign-in. (also failing since", Log);
+        Assert.Single(notes);
     }
 
     [Fact]
