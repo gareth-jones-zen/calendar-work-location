@@ -100,6 +100,24 @@ public sealed class SettleTests : IDisposable
     }
 
     [Fact]
+    public void Graph_throttling_just_after_waking_is_held_through_the_runs_own_classification()
+    {
+        // Every tool runs at once on a wake, and Graph throttles the burst (3 Dec 2026). RunSettle's Classify (the
+        // task's time limit) still goes through Transient.Kind, so a 429 is held like the network.
+        calendar.Fail = new GraphRequestException(System.Net.HttpStatusCode.TooManyRequests, "GET", "/me/calendarView",
+            "{\"error\":{\"code\":\"ApplicationThrottled\"}}");
+        var (code, error) = Run("", clearAfter: 2, taskLimit: true);
+        Assert.True(code == 0, error);
+        Assert.Equal([TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30)], waits);
+        Assert.Contains("settle: held, not notified: run failed", Log);
+        Assert.Contains("(throttled:", Log);
+        Assert.Contains("settle: run worked on try 3", Log);
+        Assert.DoesNotContain("run failed:", Log);
+        Assert.Empty(notes);
+        Assert.NotEmpty(calendar.Writes);
+    }
+
+    [Fact]
     public void A_sign_in_still_failing_after_the_window_is_notified_once_with_when_it_started()
     {
         calendar.Fail = new SignInNeededException("No cached sign-in.");

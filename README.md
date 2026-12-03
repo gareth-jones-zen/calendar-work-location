@@ -117,7 +117,7 @@ notified on the third failure in a row (a run on waking can find the network not
 sign-in or a safety stop; once only, until a run succeeds.
 
 **Just after a wake or logon (0.10.0), a network or sign-in failure is tried again quietly** (background-tools-lib's
-Settle): after 15 seconds, then every 30, until it works or `settle_minutes` (default 5) have passed, and never later than three minutes into the run, so the last try and its notification finish inside the task's five-minute limit. Each held try is
+Settle), and so is Graph throttling (0.10.3: a 429, or a 503 with a Retry-After; every tool runs at once on a wake): after 15 seconds, then every 30, until it works or `settle_minutes` (default 5) have passed, and never later than three minutes into the run, so the last try and its notification finish inside the task's five-minute limit. Each held try is
 one log line (`settle: held, not notified: ...`); only a failure still there after the window counts, and its log line
 and notification add when it started ("also failing since 08:44, just after waking"). At any other time a failure
 counts at once, as before. The state file is replaced with a retry if another program has it open for a moment, and a
