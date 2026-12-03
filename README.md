@@ -236,7 +236,8 @@ after_unlock_minutes = 0          # 0: no run after unlocking
 ```
 
 `autostart on` registers the task from it and records it; `autostart status` says when the settings have changed since
-(run `autostart on` again). A run outside `hours` or `days`, or after `end_date`, does nothing. Before 0.5.0,
+(run `autostart on` again). A change Task Scheduler refuses, or another copy's task, is one line and exit 1 (0.10.2),
+with "Run `autostart on` again in a minute." where trying again may help. A run outside `hours` or `days`, or after `end_date`, does nothing. Before 0.5.0,
 `every_minutes` and `after_unlock_minutes` were top-level settings: they still work, logged as deprecated, but not
 together with `[schedule]`.
 
