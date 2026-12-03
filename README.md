@@ -120,7 +120,11 @@ sign-in or a safety stop; once only, until a run succeeds.
 Settle), and so is Graph throttling (0.10.3: a 429, or a 503 with a Retry-After; every tool runs at once on a wake): after 15 seconds, then every 30, until it works or `settle_minutes` (default 5) have passed, and never later than three minutes into the run, so the last try and its notification finish inside the task's five-minute limit. Each held try is
 one log line (`settle: held, not notified: ...`); only a failure still there after the window counts, and its log line
 and notification add when it started ("also failing since 08:44, just after waking"). At any other time a failure
-counts at once, as before. The state file is replaced with a retry if another program has it open for a moment, and a
+counts at once, as before. From 0.10.4 that throttling is mostly avoided: at most three Outlook requests are in
+flight at once across all the tools (background-tools-lib's cap; Exchange allows about four per app per mailbox), so
+the calendar reads and writes each wait for a slot, held for the call alone and before anything is sent; a wait over
+5 seconds is logged, and after 2 minutes the call goes ahead anyway. The work plan (`workHoursAndLocations`) isn't
+capped. The state file is replaced with a retry if another program has it open for a moment, and a
 replace that still fails names the file.
 
 **A write that may have reached Microsoft is never resent.** Reads, updates and removals are retried on a 429, a 5xx
