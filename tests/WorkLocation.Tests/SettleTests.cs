@@ -57,17 +57,33 @@ public sealed class SettleTests : IDisposable
 
     private string Log => File.Exists(Path.Combine(dir, "wl.log")) ? File.ReadAllText(Path.Combine(dir, "wl.log")) : "";
 
-    private (int Code, string Err) Run(string settings, DateTime? wokeUtc = null, int clearAfter = int.MaxValue, bool taskLimit = false)
+    /// <param name="sleep">Asleep this long in the first wait (the machine's clock runs on, its time awake doesn't, and
+    /// the System log has the wake at its end); the run's time is then an AwakeClock's, as a scheduled run's is.</param>
+    private (int Code, string Err) Run(string settings, DateTime? wokeUtc = null, int clearAfter = int.MaxValue, bool taskLimit = false,
+        TimeSpan? sleep = null)
     {
         var path = Path.Combine(dir, "config.toml");
         File.WriteAllText(path, $"log_file = '{dir}\\wl.log'\nstate_file = '{dir}\\state.json'\n" + settings + Settings);
         var errors = new StringWriter();
         var woke = wokeUtc ?? utc.AddMinutes(-1);
         var elapsed = TimeSpan.Zero;
+        var monotonic = TimeSpan.Zero;
+        using var clock = new AwakeClock(() => monotonic, tick: TimeSpan.Zero);
         var settling = new Settling(new FakeWakes(() => woke), () => utc, TimeSpan.Zero);
-        Task Delay(TimeSpan wait, CancellationToken _)
+        Task Delay(TimeSpan wait, CancellationToken cancel)
         {
             waits.Add(wait);
+            if (sleep is { } asleep && waits.Count == 1)
+            {
+                utc += asleep;
+                monotonic += asleep;
+                woke = utc;
+            }
+            for (var second = TimeSpan.Zero; second < wait; second += TimeSpan.FromSeconds(1))
+            {
+                monotonic += TimeSpan.FromSeconds(1);
+                _ = clock.Elapsed;   // the clock's own tick
+            }
             utc += wait;
             elapsed += wait;
             if (waits.Count >= clearAfter)
@@ -79,10 +95,28 @@ public sealed class SettleTests : IDisposable
             Out = new StringWriter(), Err = errors, Env = _ => null, Now = () => new DateTime(2026, 11, 23, 8, 0, 0), Lock = false,
             Calendar = _ => calendar, Notify = (title, lines) => notes.Add(title + ": " + string.Join(" | ", lines)),
             Settle = taskLimit
-                ? Cli.RunSettle(Cli.TaskTimeLimit, () => elapsed, settling, Delay)
+                ? Cli.RunSettle(Cli.TaskTimeLimit, sleep is null ? () => elapsed : () => clock.Elapsed, settling, Delay)
                 : new SettleOptions { What = "run", Settling = settling, Delay = Delay },
         });
         return (code, errors.ToString());
+    }
+
+    [Fact]
+    public void A_run_that_slept_85_minutes_mid_retry_is_settled_from_the_new_wake_not_failed()
+    {
+        // 3 Dec 2026, 18:05: a run started in a battery-budget blip, failed, slept 85 minutes in its 15-second wait,
+        // and on waking got "no such host": logged "run failed" and counted, because the guard's Stopwatch counted the
+        // sleep. 0.10.5: the guard counts time awake (as Task Scheduler's limit does) and Settle settles again from the
+        // new wake.
+        calendar.Fail = new HttpRequestException(HttpRequestError.NameResolutionError, "No such host is known. (graph.microsoft.com:443)");
+        var (code, error) = Run("", wokeUtc: utc.AddSeconds(-4), clearAfter: 2, taskLimit: true, sleep: TimeSpan.FromMinutes(85));
+        Assert.True(code == 0, error);
+        Assert.Equal([TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30)], waits);
+        Assert.Contains("settle: the machine slept during the retries and woke at", Log);
+        Assert.Contains("settle: run worked on try 3", Log);
+        Assert.DoesNotContain("run failed:", Log);
+        Assert.Empty(notes);
+        Assert.NotEmpty(calendar.Writes);
     }
 
     [Fact]

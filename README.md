@@ -124,7 +124,12 @@ counts at once, as before. From 0.10.4 that throttling is mostly avoided: at mos
 flight at once across all the tools (background-tools-lib's cap; Exchange allows about four per app per mailbox), so
 the calendar reads and writes each wait for a slot, held for the call alone and before anything is sent; a wait over
 5 seconds is logged, and after 2 minutes the call goes ahead anyway. The work plan (`workHoursAndLocations`) isn't
-capped. The state file is replaced with a retry if another program has it open for a moment, and a
+capped. **A run that sleeps partway through its retries isn't failed for it (0.10.5):** the three minutes are time
+awake, as Task Scheduler's limit is (background-tools-lib's `SettleOptions.ForRun` and `AwakeClock`), and a failure
+after a wake during the retries is settled from that wake (`settle: the machine slept during the retries and woke at
+19:30:41; settling run again from then`); before, a run that slept 85 minutes in a 15-second wait was taken for one
+about to be stopped, and a passing "no such host" on waking was notified. The state file is replaced with a retry if
+another program has it open for a moment, and a
 replace that still fails names the file.
 
 **A write that may have reached Microsoft is never resent.** Reads, updates and removals are retried on a 429, a 5xx
