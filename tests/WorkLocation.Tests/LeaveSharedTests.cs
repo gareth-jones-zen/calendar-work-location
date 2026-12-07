@@ -7,7 +7,7 @@ namespace WorkLocation.Tests;
 /// [leave] supplying the shared keys.</summary>
 public sealed class LeaveSharedTests : IDisposable
 {
-    private readonly string dir = Path.Combine(Path.GetTempPath(), "calendar-work-location-leave-" + Guid.NewGuid().ToString("N"));
+    private readonly string dir = TestTemp.NewFolder("leave");
     private readonly FakeCalendar calendar = new();
 
     private const string Common = """
@@ -42,16 +42,7 @@ public sealed class LeaveSharedTests : IDisposable
 
     public LeaveSharedTests() => Directory.CreateDirectory(dir);
 
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(dir, true);
-        }
-        catch (IOException)
-        {
-        }
-    }
+    public void Dispose() => TestTemp.Delete(dir);
 
     private void Week()
     {

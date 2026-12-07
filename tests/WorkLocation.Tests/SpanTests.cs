@@ -8,7 +8,7 @@ namespace WorkLocation.Tests;
 /// began before today keeps its past days; join_days = "off" is exactly 0.8.0. Every name here is made up.</summary>
 public sealed class SpanTests : IDisposable
 {
-    private readonly string dir = Path.Combine(Path.GetTempPath(), "calendar-work-location-span-" + Guid.NewGuid().ToString("N"));
+    private readonly string dir = TestTemp.NewFolder("span");
     private readonly FakeCalendar calendar = new();
     private DateTime now = new(2026, 11, 23, 8, 0, 0);   // a Monday
 
@@ -25,16 +25,7 @@ public sealed class SpanTests : IDisposable
 
     public SpanTests() => Directory.CreateDirectory(dir);
 
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(dir, true);
-        }
-        catch (IOException)
-        {
-        }
-    }
+    public void Dispose() => TestTemp.Delete(dir);
 
     private (int Code, string Out, string Err) Run(string extra, params string[] args)
     {

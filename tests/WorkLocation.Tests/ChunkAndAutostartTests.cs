@@ -21,14 +21,11 @@ internal sealed class RecordingTask : ITask
 
 public sealed class ChunkAndAutostartTests : IDisposable
 {
-    private readonly string dir = Path.Combine(Path.GetTempPath(), "calendar-work-location-chunk-" + Guid.NewGuid().ToString("N"));
+    private readonly string dir = TestTemp.NewFolder("chunk");
 
     public ChunkAndAutostartTests() => Directory.CreateDirectory(dir);
 
-    public void Dispose()
-    {
-        try { Directory.Delete(dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-    }
+    public void Dispose() => TestTemp.Delete(dir);
 
     private static JsonObject Occurrence(string? id, DateTime start, DateTime end, string type)
     {

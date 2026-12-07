@@ -6,7 +6,7 @@ namespace WorkLocation.Tests;
 /// ActivityJournal); never a plan or a dry run, and writing it never fails the run. Every name here is made up.</summary>
 public sealed class JournalTests : IDisposable
 {
-    private readonly string dir = Path.Combine(Path.GetTempPath(), "calendar-work-location-journal-" + Guid.NewGuid().ToString("N"));
+    private readonly string dir = TestTemp.NewFolder("journal");
     private readonly FakeCalendar calendar = new();
     private readonly DateTime now = new(2026, 11, 23, 8, 0, 0);   // a Monday
 
@@ -23,16 +23,7 @@ public sealed class JournalTests : IDisposable
 
     public JournalTests() => Directory.CreateDirectory(dir);
 
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(dir, true);
-        }
-        catch (IOException)
-        {
-        }
-    }
+    public void Dispose() => TestTemp.Delete(dir);
 
     private string JournalPath => Path.Combine(dir, "state", "journal.jsonl");
 

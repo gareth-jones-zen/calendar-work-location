@@ -94,7 +94,7 @@ internal sealed class FakeCalendar : ICalendar
 
 public sealed class WorkLocationTests : IDisposable
 {
-    private readonly string dir = Path.Combine(Path.GetTempPath(), "calendar-work-location-tests-" + Guid.NewGuid().ToString("N"));
+    private readonly string dir = TestTemp.NewFolder("tests");
     private readonly FakeCalendar calendar = new();
     private DateTime now = new(2026, 11, 23, 8, 0, 0);   // a Monday
 
@@ -114,16 +114,7 @@ public sealed class WorkLocationTests : IDisposable
 
     public WorkLocationTests() => Directory.CreateDirectory(dir);
 
-    public void Dispose()
-    {
-        try
-        {
-            Directory.Delete(dir, true);
-        }
-        catch (IOException)
-        {
-        }
-    }
+    public void Dispose() => TestTemp.Delete(dir);
 
     private (int Code, string Out, string Err) Run(string settings, params string[] args)
     {
