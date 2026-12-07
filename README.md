@@ -132,6 +132,17 @@ about to be stopped, and a passing "no such host" on waking was notified. The st
 another program has it open for a moment, and a
 replace that still fails names the file.
 
+**A 401 gets one fresh token and one more send (0.10.6, background-tools-lib's M365Graph; no change in this tool's
+code).** On 5 Dec 2026 a run started, the laptop slept for 35 hours partway through it, and on waking the run failed:
+`run failed: GraphRequestException: Graph 401 Unauthorized for GET .../workHoursAndLocations/occurrencesView... "Invalid
+token lifetime."`. The token is checked and then used, and a process suspended between the two sends one that was good
+when checked and is hours expired. Now the Graph client drops the held token, asks for a new one silently and sends the
+same request once more, logged as `Graph 401 (InvalidAuthenticationToken: Invalid token lifetime.): token renewed,
+sending again`, and the run finishes. Once per call, for any method (a 401 is a refusal before any service sees the
+request); with no new token to be had (the sign-in really has expired), or a 401 again, the first 401 fails the run as
+before. It never opens a browser, and **a write that got a 5xx or lost its answer is still never sent again.** The
+client also refuses an address with a control character in it before anything is sent.
+
 **A write that may have reached Microsoft is never resent.** Reads, updates and removals are retried on a 429, a 5xx
 or a dropped connection (an update rewrites one of its own entries, which has no attendees, so a repeat tells nobody).
 A new entry is sent once: only a 429 or a request that never connected is tried again. If adding one gets a 5xx, times
