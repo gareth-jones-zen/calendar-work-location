@@ -120,6 +120,7 @@ public sealed class WorkLocationTests : IDisposable
     {
         var path = Path.Combine(dir, "config.toml");
         File.WriteAllText(path, $"log_file = '{dir}\\wl.log'\nstate_file = '{dir}\\state.json'\n" + settings);
+        Guard.KitTier(path);
         var output = new StringWriter { NewLine = "\n" };
         var errors = new StringWriter { NewLine = "\n" };
         var notes = new List<string>();
@@ -403,6 +404,7 @@ public sealed class WorkLocationTests : IDisposable
     {
         var path = Path.Combine(dir, "plain.toml");
         File.WriteAllText(path, text);
+        Guard.KitTier(path);
         return path;
     }
 }

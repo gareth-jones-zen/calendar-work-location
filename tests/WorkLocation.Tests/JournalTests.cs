@@ -35,6 +35,7 @@ public sealed class JournalTests : IDisposable
     {
         var path = Path.Combine(dir, "config.toml");
         File.WriteAllText(path, $"log_file = '{dir}\\wl.log'\nstate_file = '{dir}\\state.json'\n" + extra + Settings);
+        Guard.KitTier(path);
         var errors = new StringWriter();
         var code = Cli.Run(["--config", path, .. args], new CliHost
         {
@@ -152,6 +153,7 @@ public sealed class JournalTests : IDisposable
         File.WriteAllText(Path.Combine(dir, "base-config.toml"), $"journal_file = '%SHARED%/journal.jsonl'\n[paths]\nSHARED = '{dir}\\shared'\n");
         var path = Path.Combine(dir, "based.toml");
         File.WriteAllText(path, $"base = 'base-config.toml'\nlog_file = '{dir}\\wl.log'\nstate_file = '{dir}\\state.json'\n");
+        Guard.KitTier(path);
         var config = Config.Load(path, _ => null);
         Assert.Equal(Path.Combine(dir, "shared", "journal.jsonl"), Path.GetFullPath(config.JournalFile!));
     }

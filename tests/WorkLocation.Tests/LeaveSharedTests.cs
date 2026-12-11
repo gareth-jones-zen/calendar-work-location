@@ -68,6 +68,7 @@ public sealed class LeaveSharedTests : IDisposable
             head = "base = \"base.toml\"\n" + head;
         }
         File.WriteAllText(path, head + settings);
+        Guard.KitTier(path);
         var output = new StringWriter { NewLine = "\n" };
         var errors = new StringWriter { NewLine = "\n" };
         var host = new CliHost
@@ -112,6 +113,7 @@ public sealed class LeaveSharedTests : IDisposable
     {
         var path = Path.Combine(dir, "config.toml");
         File.WriteAllText(path, Common + "\n[leave]\nhalf_days = 'x'\n");
+        Guard.KitTier(path);
         var errors = new StringWriter();
         var code = Cli.Run(["--config", path, "plan"], new CliHost { Out = new StringWriter(), Err = errors, Env = _ => null, Calendar = _ => calendar, Lock = false });
         Assert.NotEqual(0, code);

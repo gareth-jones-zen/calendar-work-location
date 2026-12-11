@@ -18,8 +18,10 @@ internal static class Activity
     private static readonly CultureInfo En = CultureInfo.InvariantCulture;
 
     /// <summary>A line for a change a run made to one entry (its days in the subject). Never throws.</summary>
-    public static void Changed(Config config, Func<DateTime> now, System.Action<string> log, EntryPlan p, string? item, bool unconfirmed = false)
+    public static void Changed(Config config, Func<DateTime> now, System.Action<string> log, EntryPlan p, string? item, bool unconfirmed = false,
+        Func<string, string>? safe = null)
     {
+        safe ??= text => text;
         var title = p.Action == Action.Delete ? p.Have!.Subject : (string)p.Want!["subject"]!;
         var subject = $"{title}, {Planner.JournalSpan(p.First, p.Last)}";
         string why = p.Why, sensitivity = Sensitivity.Normal;
@@ -40,9 +42,9 @@ internal static class Activity
             Tool = Tool,
             What = p.Action switch { Action.Create => "add", Action.Update => "update", _ => "remove" },
             By = By.Auto,
-            Subject = subject,
+            Subject = safe(subject),
             Rule = p.Where.ToString().ToLowerInvariant(),
-            Why = why,
+            Why = safe(why),
             Item = item,
             Sensitivity = sensitivity,
             Outcome = unconfirmed ? JournalEntry.Unconfirmed : null,
@@ -50,13 +52,14 @@ internal static class Activity
     }
 
     /// <summary>A line for an entry `remove` took out, or ended yesterday (one that began before today). Never throws.</summary>
-    public static void Removed(Config config, Func<DateTime> now, System.Action<string> log, CalEvent e, bool endsYesterday = false) =>
+    public static void Removed(Config config, Func<DateTime> now, System.Action<string> log, CalEvent e, bool endsYesterday = false,
+        Func<string, string>? safe = null) =>
         Write(config, now, log, new JournalEntry
         {
             Tool = Tool,
             What = endsYesterday ? "update" : "remove",
             By = By.Hand,
-            Subject = $"{e.Subject}, {Planner.JournalSpan(e.OwnedDay!.Value, e.OwnedLast!.Value)}",
+            Subject = (safe ?? (text => text))($"{e.Subject}, {Planner.JournalSpan(e.OwnedDay!.Value, e.OwnedLast!.Value)}"),
             Rule = "by hand",
             Why = endsYesterday ? "calendar-work-location remove: ends yesterday, as it began before today" : "calendar-work-location remove",
             Item = e.Id,

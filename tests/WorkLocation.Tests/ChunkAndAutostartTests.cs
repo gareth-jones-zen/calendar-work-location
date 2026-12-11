@@ -113,6 +113,7 @@ public sealed class ChunkAndAutostartTests : IDisposable
     {
         var path = Path.Combine(dir, "config.toml");
         File.WriteAllText(path, $"log_file = '{dir}\\wl.log'\nstate_file = '{dir}\\state.json'\n" + settings);
+        Guard.KitTier(path);
         var task = new RecordingTask();
         var code = Cli.Run(["--config", path, "autostart", "on"], new CliHost
         {
@@ -142,6 +143,7 @@ public sealed class ChunkAndAutostartTests : IDisposable
     {
         var path = Path.Combine(dir, "config.toml");
         File.WriteAllText(path, $"log_file = '{dir}\\wl.log'\nstate_file = '{dir}\\state.json'\n" + settings);
+        Guard.KitTier(path);
         var output = new StringWriter { NewLine = "\n" };
         var errors = new StringWriter { NewLine = "\n" };
         var code = Cli.Run(["--config", path, .. args], new CliHost

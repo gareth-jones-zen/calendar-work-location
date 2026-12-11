@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using CalendarDays;
 using PyCompat;
+using ReviewQueue;
 using Tomlyn;
 using Tomlyn.Model;
 using WinBackground;
@@ -62,6 +63,7 @@ public sealed class Config
         "login_hint", "tenant", "msal_cache", "log_file", "state_file", "time_zone", "enabled", "weeks_ahead", "calendar_months_ahead",
         "every_minutes", "after_unlock_minutes", "notify", "max_deletes", "body", "office", "remote", "elsewhere", "leave",
         "schedule", "journal_file", "join_days", Settling.SettingName,
+        Pause.SettingName, BackgroundTools.Outbound.OutboundGuard.OrgDomainsSetting, "review",
     ];
 
     /// <summary>The task's schedule when the settings don't give one: every 15 minutes and at logon, no unlock run.</summary>
@@ -123,6 +125,21 @@ public sealed class Config
 
     /// <summary>The elsewhere settings as CalendarDays' rules: a subject on an all-day event, or a show-as of any length.</summary>
     public ElsewhereRules ElsewhereRules => new(ElsewhereSubjects, ElsewhereShowAs);
+
+    /// <summary>The pause file (<c>pause_file</c>, usually from the base: <c>right-hand pause</c> writes it). Null: never
+    /// paused.</summary>
+    public string? PauseFile { get; init; }
+
+    /// <summary>The organisation's email domains (<c>org_domains</c>, usually from the base): an entry's title is
+    /// checked by the outbound guard as seen by them. None: as seen outside.</summary>
+    public IReadOnlyList<string> OrgDomains { get; init; } = [];
+
+    /// <summary>The review queue (<c>[review]</c>): a write held by the pause or the outbound guard is raised there
+    /// (<c>pause/held</c>, <c>outbound/held</c>). Null: only logged.</summary>
+    public ReviewSettings? Review { get; init; }
+
+    /// <summary>The settings file's folder: the outbound guard's tiers are read from it.</summary>
+    public string Folder => System.IO.Path.GetDirectoryName(Path)!;
 
     public const string DefaultElsewhere = @"\b(conference|summit|expo|exhibition|trade show|off-?site)\b";
 
@@ -270,6 +287,18 @@ public sealed class Config
             ? sv as string ?? throw Bad("elsewhere.subjects should be text (a pattern), or \"\" for none.")
             : DefaultElsewhere;
 
+        ReviewSettings Review(object section)
+        {
+            try
+            {
+                return ReviewSettings.Read(section, full, PathSetting);
+            }
+            catch (FormatException error)
+            {
+                throw new UsageException(error.Message);
+            }
+        }
+
         var oldScheduleKeys = OldScheduleKeys.Where(raw.ContainsKey).ToList();
         ScheduleSettings schedule;
         try
@@ -327,6 +356,10 @@ public sealed class Config
             ElsewhereShowAs = signals,
             Leave = leaveSettings,
             LeaveNotes = leaveNotes,
+            PauseFile = Text(raw, Pause.SettingName, Pause.SettingName) is { } pause ? PathSetting(pause) : null,
+            OrgDomains = (Strings(raw, BackgroundTools.Outbound.OutboundGuard.OrgDomainsSetting, BackgroundTools.Outbound.OutboundGuard.OrgDomainsSetting) ?? [])
+                .Select(d => d.Trim().TrimStart('@')).Where(d => d.Length > 0).ToList(),
+            Review = raw.TryGetValue("review", out var review) ? Review(review) : null,
         };
     }
 
@@ -339,5 +372,17 @@ public sealed class Config
             File.WriteAllText(full, Template.Replace("\n", "\r\n"), new System.Text.UTF8Encoding(false));
         }
         return full;
+    }
+
+    /// <summary>The outbound guard's kit tier beside the settings, written if there isn't one (its path, or null when
+    /// it was there): without it a run writes nothing, as the guard fails closed. In a right-hand folder the kit writes
+    /// and replaces it; this is for a settings file of its own.</summary>
+    public static string? EnsureGuardKitTier(string settingsPath)
+    {
+        var kit = BackgroundTools.Outbound.GuardTiers.Find(System.IO.Path.GetDirectoryName(PyPath.Resolve(settingsPath))!)[0].Path;
+        if (File.Exists(kit))
+            return null;
+        File.WriteAllText(kit, BackgroundTools.Outbound.OutboundGuard.KitTierText, new System.Text.UTF8Encoding(false));
+        return kit;
     }
 }

@@ -32,6 +32,7 @@ public sealed class SpanTests : IDisposable
         var path = Path.Combine(dir, "config.toml");
         var settings = extra.Contains("weeks_ahead", StringComparison.Ordinal) ? Settings.Replace("weeks_ahead = 1", "") : Settings;
         File.WriteAllText(path, $"log_file = '{dir}\\wl.log'\nstate_file = '{dir}\\state.json'\n" + extra + settings);
+        Guard.KitTier(path);
         var output = new StringWriter { NewLine = "\n" };
         var errors = new StringWriter { NewLine = "\n" };
         var code = Cli.Run(["--config", path, .. args], new CliHost
@@ -46,6 +47,7 @@ public sealed class SpanTests : IDisposable
     {
         var path = Path.Combine(dir, "plain.toml");
         File.WriteAllText(path, Settings);
+        Guard.KitTier(path);
         return Config.Load(path, _ => null);
     }
 

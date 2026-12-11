@@ -150,6 +150,52 @@ out or loses its connection, the run stops there and fails (logged as "couldn't 
 next run reads the calendar back by the hidden property: an entry that landed is kept, one that didn't is added, and a
 second entry for the same days is removed (as are the entries it would have merged, if the run stopped before them).
 
+## Pause and the outbound guard
+
+Every change to an entry goes through one write door
+([background-tools-lib](https://github.com/gareth-jones-zen/background-tools-lib)'s WriteDoor): **the pause first, then,
+for an entry added or updated, the outbound guard on its title and body.** Reading the work plan and the calendar, and
+`plan`, carry on whatever the door says.
+
+**Who's writing.** `run` is unattended, whether the task runs it or you do (it's the same rules, and it has no `--yes`).
+`remove` is yours, by hand.
+
+**The pause** (`right-hand pause`, which writes the file named by `pause_file`):
+
+| Pause | `run` | `remove` (by hand) |
+|---|---|---|
+| None | Writes as usual | Writes as usual |
+| Soft (the default), over all tools or `calendar-work-location` | **Held: nothing written** | Goes, with a line saying so (once) |
+| Hard (`--hard`) | Held | **Refused: exit 2, nothing written** ("`right-hand resume` first") |
+| The pause file is there but won't read | Held | Refused, exit 2 (fail closed) |
+
+- **Nothing is replayed when the pause ends:** the next run works out each day as it is then and writes that, like any
+  run. Past days are never touched, paused or not.
+- A run's summary says what it held (`..., 3 held while paused`), and with `[review]` set the door raises one
+  `pause/held` item ("calendar-work-location: 3 work-location entries held while paused"). **Each entry is counted once a
+  pause**, not once a run: which were counted is kept in the state file (`paused_held`: the action, the days and the kind
+  of day, never a title).
+- `plan` says first when a run would be held.
+
+**The outbound guard** (`outbound-guard-kit.toml`, any organisation's layer and your own `outbound-guard.toml`, beside
+the settings file) checks each entry's title and body as seen by colleagues (`org_domains`; with none, as seen
+outside) before it's added or updated: an "At {subject}" title quotes one of your events, so it can carry a
+need-to-know term, a personnel phrase or a draft marker.
+
+- **A finding holds that entry:** it isn't written, the run carries on with the others and says `1 held by the
+  outbound guard`, the log names the finding by kind and alias (never the term), and with `[review]` set an
+  `outbound/held` item is raised (the same entry held again is the same item). A removal after a held entry in the same
+  run waits too, as its days may be meant for that entry. `run` is never by hand, so there's no override: rename the
+  event, or let that day go without an entry.
+- **It fails closed:** a tier that won't read, or no kit tier at all, stops a run that would add or update an entry
+  before it writes anything (a safety stop: exit 1, notified at once). `calendar-work-location config` writes the kit's
+  tier beside a settings file that has none; in a right-hand folder the kit keeps it.
+- **No term in what it prints:** titles in `plan`, the log and the journal show each need-to-know term as `[alias]`.
+- A removal sends no new text, so it meets the pause only; so does `remove`'s shortening of an entry that began before
+  today.
+
+`calendar-work-location capabilities` prints `pause` and `outbound-guard`, for `right-hand pause status`.
+
 ## The shared activity journal
 
 With **`journal_file`** set (top level, or in the base file so every tool shares it: by convention
@@ -186,13 +232,16 @@ calendar-work-location run [--dry-run]    make the calendar match
 calendar-work-location remove [--dry-run] take out its entries from today on
 calendar-work-location autostart on       run every few minutes and at logon (off, restart, status)
 calendar-work-location sign-in            sign in to Microsoft (once; opens a browser)
-calendar-work-location config             create the settings file (if missing) and say where it is
+calendar-work-location config             create the settings file (if missing) and say where it is; and the guard's kit tier
+calendar-work-location capabilities       what this version honours: pause, outbound-guard
 ```
 
 `remove` takes out each of its entries from today on; one that began before today ends yesterday instead, so past days
 keep theirs.
 
-**Exit codes:** 0 done; 1 failed, or stopped for safety; 2 settings, arguments or sign-in.
+**Exit codes:** 0 done; 1 failed, or stopped for safety (the outbound guard's settings unreadable among them); 2
+settings, arguments or sign-in, or `remove` held at the door (paused hard, or a pause file that won't read): nothing
+written.
 
 ## Settings
 
@@ -208,6 +257,9 @@ time_zone = "GMT Standard Time"   # optional (a Windows name); default this PC's
 log_file = "..."                  # optional; default %LOCALAPPDATA%\calendar-work-location\calendar-work-location.log
 state_file = "..."                # optional: only whether runs are failing
 journal_file = "..."              # optional: the shared activity journal (usually from the base file)
+pause_file = "..."                # optional, usually from the base: right-hand pause's file; not set: never paused
+org_domains = ["example.com"]     # optional, usually from the base: your organisation's email domains, for the outbound
+                                  # guard (titles are checked as seen by them); not set: as seen outside
 enabled = true                    # false: runs do nothing (`remove` takes its entries out)
 weeks_ahead = 4                   # today and this many weeks on; wins over calendar_months_ahead
 # calendar_months_ahead = 3       # if weeks_ahead isn't set: today to the same date this many calendar months on
@@ -240,6 +292,10 @@ bank_holiday_categories = ["Bank holiday"]
 
 [schedule]                        # when the task runs: see below
 every_minutes = 15
+
+[review]                          # optional (background-tools-lib's ReviewQueue): where held writes are raised
+file = "%LOCALAPPDATA%/review/pending.json"
+source = "calendar-work-location"
 ```
 
 ### [schedule]

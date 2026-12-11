@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Reflection;
 using System.Text.Json.Nodes;
+using BackgroundTools.WriteDoor;
 using M365Graph;
 using WinBackground;
 
@@ -34,7 +35,7 @@ public static class Cli
     public const string TaskName = "calendar-work-location run";
     public const string BackgroundExe = "calendar-work-location-background.exe";
 
-    private const string Usage = "usage: calendar-work-location [-h] [--version] [--config CONFIG] {plan,run,remove,autostart,sign-in,config} ...";
+    private const string Usage = "usage: calendar-work-location [-h] [--version] [--config CONFIG] {plan,run,remove,autostart,sign-in,config,capabilities} ...";
 
     // Explicit "\n" throughout (a raw literal would take the .cs file's line endings).
     public const string Help =
@@ -47,13 +48,14 @@ public static class Cli
         "    calendar-work-location remove             take out its entries from today on (--dry-run)\n" +
         "    calendar-work-location autostart on       run every few minutes and at logon (off, restart, status)\n" +
         "    calendar-work-location sign-in            sign in to Microsoft (once; opens a browser)\n" +
-        "    calendar-work-location config             create the settings file (if missing) and say where it is\n\n" +
+        "    calendar-work-location config             create the settings file (if missing) and say where it is\n" +
+        "    calendar-work-location capabilities       what this version honours: pause, outbound-guard\n\n" +
         "options:\n" +
         "  -h, --help       show this help message and exit\n" +
         "  --version        show program's version number and exit\n" +
         "  --config CONFIG  settings file (default %APPDATA%\\calendar-work-location\\config.toml)\n";
 
-    private static readonly string[] Commands = ["plan", "run", "remove", "autostart", "sign-in", "config"];
+    private static readonly string[] Commands = ["plan", "run", "remove", "autostart", "sign-in", "config", "capabilities"];
     private static readonly CultureInfo En = CultureInfo.InvariantCulture;
 
     public static string Version =>
@@ -109,7 +111,17 @@ public static class Cli
         {
             if (options.Command == "config")
             {
-                host.Out.WriteLine(WorkLocation.Config.CreateDefault(options.Config ?? host.Env(WorkLocation.Config.EnvConfig), host.Env));
+                var created = WorkLocation.Config.CreateDefault(options.Config ?? host.Env(WorkLocation.Config.EnvConfig), host.Env);
+                host.Out.WriteLine(created);
+                if (WorkLocation.Config.EnsureGuardKitTier(created) is { } kit)
+                    host.Out.WriteLine($"Wrote the outbound guard's kit tier beside it: {kit}");
+                return 0;
+            }
+            if (options.Command == "capabilities")
+            {
+                // For right-hand's pause status: the tools that honour the pause, and those whose writes run the guard.
+                foreach (var capability in WriteDoor.Capabilities)
+                    host.Out.WriteLine(capability);
                 return 0;
             }
             config = WorkLocation.Config.Load(options.Config, host.Env);
@@ -202,6 +214,9 @@ public static class Cli
             events = calendar.Events(first, last);
         }
         var plans = Planner.Plan(config, workPlan, events, first, last);
+        // The write door: the pause, then the outbound guard on each entry's title (it can quote one of your events).
+        var gates = Gates.Open(config, host.Now, log);
+        var safe = gates.Safe;
 
         var weekdays = Enumerable.Range(0, last.DayNumber - first.DayNumber + 1)
             .Count(n => first.AddDays(n).DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday));
@@ -216,10 +231,18 @@ public static class Cli
 
         if (show)
         {
+            // A pause holds a run's writes: said first.
+            if (gates.Pause().Note(Actor.Auto, Gates.Offset(config, host.Now()), config.TimeZone) is { } paused)
+                host.Out.WriteLine(paused + " A run writes nothing while it lasts.");
             var width = plans.Max(p => Planner.Span(p.First, p.Last).Length);
             foreach (var p in plans)
-                host.Out.WriteLine(Line(p, dryRun, width));
+                host.Out.WriteLine(safe(Line(p, dryRun, width)));
         }
+        // The guard fails closed: with its settings unreadable, nothing is written, and the run fails (notified at once).
+        if (!dryRun && gates.GuardProblem is { } problem && plans.Any(p => p.Action is Action.Create or Action.Update))
+            throw new SafetyStop($"Nothing was changed: {problem}.");
+        var state = dryRun ? null : LoadState(config.StateFile);
+        var held = new Dictionary<HoldReason, int>();
 
         // One entry a day: removals, updates, then additions. Joined: updates and additions first, so no day is left
         // without an entry part way through, then removals (an unconfirmed addition stops the run before them, and the
@@ -232,29 +255,53 @@ public static class Cli
         {
             if (p.Action is Action.Keep or Action.Skip)
                 continue;
-            counts[p.Action] = counts.GetValueOrDefault(p.Action) + 1;
             if (dryRun)
+            {
+                counts[p.Action] = counts.GetValueOrDefault(p.Action) + 1;
                 continue;
+            }
+            // A removal after an entry the guard held waits too: its days may be meant for that entry.
+            if (p.Action == Action.Delete && held.ContainsKey(HoldReason.Findings))
+            {
+                held[HoldReason.Findings]++;
+                log($"{p.Action.ToString().ToLowerInvariant()} {Planner.LogSpan(p.First, p.Last)}: waits, as an entry before it was held by the outbound guard");
+                continue;
+            }
+            // One door per write, right before it: the same rules, whether the task runs them or you do.
+            var key = $"{p.Action.ToString().ToLowerInvariant()} {Planner.LogSpan(p.First, p.Last)} {p.Where.ToString().ToLowerInvariant()}";
+            var pass = p.Action == Action.Delete ? gates.Removal(Actor.Auto, key, state!) : gates.Entry(Actor.Auto, p.Want!, key, state!);
+            if (!pass.Go)
+            {
+                var reason = pass.Reason is HoldReason.PauseUnreadable ? HoldReason.Paused : pass.Reason;
+                held[reason] = held.GetValueOrDefault(reason) + 1;
+                continue;
+            }
             try
             {
-                var item = Write(calendar, p, log);
-                Activity.Changed(config, host.Now, log, p, item);
+                var item = Write(calendar, p, log, safe);
+                Activity.Changed(config, host.Now, log, p, item, safe: safe);
+                counts[p.Action] = counts.GetValueOrDefault(p.Action) + 1;
             }
             catch (GraphDeliveryUnknownException)
             {
                 // It may have landed: not sent again. The next run reads the calendar back by the stamp, so it is
                 // kept if it did, and written if it didn't. The run stops here and fails, through Failed.
-                log($"couldn't confirm: {p.Action.ToString().ToLowerInvariant()} {Planner.LogSpan(p.First, p.Last)} \"{(string?)p.Want?["subject"] ?? p.Have?.Subject}\" "
+                log($"couldn't confirm: {p.Action.ToString().ToLowerInvariant()} {Planner.LogSpan(p.First, p.Last)} \"{safe((string?)p.Want?["subject"] ?? p.Have?.Subject ?? "")}\" "
                     + "may have gone; not sent again, and the next run reads the calendar back to check");
-                Activity.Changed(config, host.Now, log, p, p.Have?.Id, unconfirmed: true);
+                Activity.Changed(config, host.Now, log, p, p.Have?.Id, unconfirmed: true, safe: safe);
+                SaveState(config.StateFile, state!);
                 throw;
             }
         }
+        if (state is not null)
+            SaveState(config.StateFile, state);
         var merged = plans.Count(p => p.Action == Action.Delete && p.Merged);
         var summary = $"{first:dd/MM} to {last:dd/MM}: {counts.GetValueOrDefault(Action.Create)} to add, "
                       + $"{counts.GetValueOrDefault(Action.Update)} to update, {counts.GetValueOrDefault(Action.Delete)} to remove"
                       + (merged > 0 ? $" ({merged} merged)" : "") + ", "
-                      + $"{plans.Count(p => p.Action == Action.Keep && p.Have is not null)} unchanged";
+                      + $"{plans.Count(p => p.Action == Action.Keep && p.Have is not null)} unchanged"
+                      + (held.Count == 0 ? "" : ", " + string.Join(", ", held.OrderBy(h => h.Key).Select(h =>
+                          $"{h.Value} held {(h.Key == HoldReason.Paused ? "while paused" : "by the outbound guard")}")));
         if (dryRun)
             host.Out.WriteLine(summary + " (nothing changed)");
         else
@@ -266,22 +313,22 @@ public static class Cli
     }
 
     /// <summary>Makes one entry's change; the entry's id.</summary>
-    private static string? Write(ICalendar calendar, EntryPlan p, System.Action<string> log)
+    private static string? Write(ICalendar calendar, EntryPlan p, System.Action<string> log, Func<string, string> safe)
     {
         var days = Planner.LogSpan(p.First, p.Last);
         switch (p.Action)
         {
             case Action.Delete:
                 calendar.Delete(p.Have!.Id);
-                log($"removed {days} \"{p.Have.Subject}\" ({p.Why})");
+                log(safe($"removed {days} \"{p.Have.Subject}\" ({p.Why})"));
                 return p.Have.Id;
             case Action.Update:
                 calendar.Update(p.Have!.Id, p.Want!);
-                log($"updated {days} \"{p.Want!["subject"]}\" ({p.Why})");
+                log(safe($"updated {days} \"{p.Want!["subject"]}\" ({p.Why})"));
                 return p.Have.Id;
             case Action.Create:
                 var id = calendar.Create(p.Want!);
-                log($"added {days} \"{p.Want!["subject"]}\" ({p.Why})");
+                log(safe($"added {days} \"{p.Want!["subject"]}\" ({p.Why})"));
                 return id;
         }
         return null;
@@ -316,28 +363,41 @@ public static class Cli
             .OrderBy(e => e.Start).ToList();
         var yesterday = first.AddDays(-1);
         var ended = 0;
+        // remove is yours, by hand: a soft pause lets it go (said once), a hard one or a pause file that won't read
+        // holds it (exit 2). It writes no new text, so the guard isn't asked.
+        var gates = Gates.Open(config, host.Now, log);
+        var safe = gates.Safe;
+        var said = new HashSet<string>();
         foreach (var e in owned)
         {
             var (from, to) = (e.OwnedDay!.Value, e.OwnedLast!.Value);
+            if (!dryRun)
+            {
+                var pass = gates.Removal(Actor.Hand, $"remove {Planner.LogSpan(from, to)}", []);
+                foreach (var line in pass.Lines.Where(said.Add))
+                    (pass.Go ? host.Out : host.Err).WriteLine(line);
+                if (!pass.Go)
+                    return pass.ExitCode;
+            }
             if (from < first)
             {
                 // It began before today: its past days keep it, so it ends yesterday instead of going.
                 ended++;
-                host.Out.WriteLine($"  {Planner.Span(from, to)}  {e.Subject}  (began before today: ends yesterday)");
+                host.Out.WriteLine(safe($"  {Planner.Span(from, to)}  {e.Subject}  (began before today: ends yesterday)"));
                 if (!dryRun)
                 {
                     calendar.Update(e.Id, Planner.Body(config, new EntryStyle(e.Subject, e.ShowAs, e.Categories), from, yesterday, null));
-                    log($"updated {Planner.LogSpan(from, yesterday)} \"{e.Subject}\" (remove: ends yesterday)");
-                    Activity.Removed(config, host.Now, log, e, endsYesterday: true);
+                    log(safe($"updated {Planner.LogSpan(from, yesterday)} \"{e.Subject}\" (remove: ends yesterday)"));
+                    Activity.Removed(config, host.Now, log, e, endsYesterday: true, safe: safe);
                 }
                 continue;
             }
-            host.Out.WriteLine($"  {Planner.Span(from, to)}  {e.Subject}");
+            host.Out.WriteLine(safe($"  {Planner.Span(from, to)}  {e.Subject}"));
             if (!dryRun)
             {
                 calendar.Delete(e.Id);
-                log($"removed {Planner.LogSpan(from, to)} \"{e.Subject}\" (remove)");
-                Activity.Removed(config, host.Now, log, e);
+                log(safe($"removed {Planner.LogSpan(from, to)} \"{e.Subject}\" (remove)"));
+                Activity.Removed(config, host.Now, log, e, safe: safe);
             }
         }
         var gone = owned.Count - ended;

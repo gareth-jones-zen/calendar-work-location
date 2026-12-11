@@ -55,6 +55,7 @@ public sealed class SettleTests : IDisposable
     {
         var path = Path.Combine(dir, "config.toml");
         File.WriteAllText(path, $"log_file = '{dir}\\wl.log'\nstate_file = '{dir}\\state.json'\n" + settings + Settings);
+        Guard.KitTier(path);
         var errors = new StringWriter();
         var woke = wokeUtc ?? utc.AddMinutes(-1);
         var elapsed = TimeSpan.Zero;
