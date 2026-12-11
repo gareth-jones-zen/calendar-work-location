@@ -32,7 +32,7 @@ public sealed class SettleTests : IDisposable
         time_zone = "GMT Standard Time"
         weeks_ahead = 1
         [office]
-        title = "Working from SBP"
+        title = "Working from HQ"
         [remote]
         title = "Working from home"
 

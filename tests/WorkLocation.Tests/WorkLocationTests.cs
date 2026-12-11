@@ -104,8 +104,8 @@ public sealed class WorkLocationTests : IDisposable
         weeks_ahead = 1
         join_days = "off"
         [office]
-        title = "Working from SBP"
-        categories = ["SBP"]
+        title = "Working from HQ"
+        categories = ["HQ"]
         [remote]
         title = "Working from home"
         [elsewhere]
@@ -140,11 +140,11 @@ public sealed class WorkLocationTests : IDisposable
         var (code, output, error) = Run(Settings, "run");
         Assert.True(code == 0, error);
         Assert.Equal([
-            "create 2026-11-23 Working from home free", "create 2026-11-24 Working from SBP free", "create 2026-11-25 Working from home free",
-            "create 2026-11-26 Working from SBP free", "create 2026-11-27 Working from home free",
+            "create 2026-11-23 Working from home free", "create 2026-11-24 Working from HQ free", "create 2026-11-25 Working from home free",
+            "create 2026-11-26 Working from HQ free", "create 2026-11-27 Working from home free",
         ], calendar.Writes);
         Assert.Contains("5 added, 0 updated, 0 removed", output);
-        Assert.Equal(["SBP"], calendar.Items.Single(e => e.OwnedDay == new DateOnly(2026, 11, 24)).Categories);
+        Assert.Equal(["HQ"], calendar.Items.Single(e => e.OwnedDay == new DateOnly(2026, 11, 24)).Categories);
 
         calendar.Writes.Clear();
         Assert.Equal(0, Run(Settings, "run").Code);   // nothing changed: nothing written
@@ -159,16 +159,16 @@ public sealed class WorkLocationTests : IDisposable
         calendar.Writes.Clear();
         calendar.Plan.RemoveAll(s => s.Start.Day == 25);
         calendar.Day("2026-11-25", "office");
-        calendar.Items.Add(FakeCalendar.Event("Holiday (Principal Solutions Architect)", "2026-11-27T00:00", "2026-11-27T23:59"));
+        calendar.Items.Add(FakeCalendar.Event("Holiday (Example Role)", "2026-11-27T00:00", "2026-11-27T23:59"));
         Run(Settings, "run");
-        Assert.Equal(["delete 2026-11-27 Working from home", "update 2026-11-25 Working from SBP"], calendar.Writes);
+        Assert.Equal(["delete 2026-11-27 Working from home", "update 2026-11-25 Working from HQ"], calendar.Writes);
     }
 
     [Fact]
     public void Half_a_day_off_still_gets_an_entry_and_a_bank_holiday_does_not()
     {
         calendar.Week("2026-11-23", "remote", "office", "remote", "office", "remote");
-        calendar.Items.Add(FakeCalendar.Event("Holiday (half day) (Principal Solutions Architect)", "2026-11-23T13:00", "2026-11-23T17:00"));
+        calendar.Items.Add(FakeCalendar.Event("Holiday (half day) (Example Role)", "2026-11-23T13:00", "2026-11-23T17:00"));
         calendar.Items.Add(FakeCalendar.Event("Christmas Day", "2026-11-24T00:00", "2026-11-25T00:00", allDay: true, showAs: "oof", categories: ["Holiday"]));
         calendar.Items.Add(FakeCalendar.Event("Sam Rivers annual leave", "2026-11-25T00:00", "2026-11-26T00:00", allDay: true, showAs: "free"));   // someone else's
         calendar.Items.Add(FakeCalendar.Event("Jo Holiday - All Day", "2026-11-26T00:00", "2026-11-27T00:00", allDay: true, mine: false, attendees: 3));
@@ -183,10 +183,10 @@ public sealed class WorkLocationTests : IDisposable
         calendar.Week("2026-11-23", "remote", "office", "remote", "office", "remote");
         calendar.Items.Add(FakeCalendar.Event("XConf Europe", "2026-11-24T00:00", "2026-11-25T00:00", allDay: true, showAs: "free"));
         calendar.Items.Add(FakeCalendar.Event("At XConf Europe, limited availability", "2026-11-24T08:00", "2026-11-24T18:00", showAs: "workingElsewhere"));
-        calendar.Items.Add(FakeCalendar.Event("At the Nominet offices", "2026-11-26T09:00", "2026-11-26T17:00", showAs: "workingElsewhere"));
+        calendar.Items.Add(FakeCalendar.Event("At the Example Ltd offices", "2026-11-26T09:00", "2026-11-26T17:00", showAs: "workingElsewhere"));
         Run(Settings, "run");
         Assert.Contains("create 2026-11-24 At XConf Europe free", calendar.Writes);   // the all-day event wins
-        Assert.Contains("create 2026-11-26 At the Nominet offices free", calendar.Writes);   // not "At At ..."
+        Assert.Contains("create 2026-11-26 At the Example Ltd offices free", calendar.Writes);   // not "At At ..."
     }
 
     [Fact]
@@ -308,7 +308,7 @@ public sealed class WorkLocationTests : IDisposable
         calendar.Week("2026-11-30", "remote", "office", "remote", "office", "remote");
         Run(Settings.Replace("weeks_ahead = 1", "weeks_ahead = 2"), "run");
         Assert.Equal(10, calendar.Writes.Count);
-        calendar.Items.Add(FakeCalendar.Event("Working from SBP", "2026-12-08T00:00", "2026-12-09T00:00", allDay: true));
+        calendar.Items.Add(FakeCalendar.Event("Working from HQ", "2026-12-08T00:00", "2026-12-09T00:00", allDay: true));
         calendar.Writes.Clear();
         var (code, output, _) = Run(Settings, "remove");
         Assert.Equal(0, code);
@@ -358,7 +358,7 @@ public sealed class WorkLocationTests : IDisposable
         Assert.False((bool)body["isReminderOn"]!);
         var read = GraphCalendar.Read(new JsonObject
         {
-            ["id"] = "x", ["subject"] = "Working from SBP", ["isAllDay"] = true, ["showAs"] = "free",
+            ["id"] = "x", ["subject"] = "Working from HQ", ["isAllDay"] = true, ["showAs"] = "free",
             ["start"] = new JsonObject { ["dateTime"] = "2026-11-24T00:00:00.0000000" }, ["end"] = new JsonObject { ["dateTime"] = "2026-11-25T00:00:00.0000000" },
             ["attendees"] = new JsonArray(new JsonObject { ["type"] = "resource" }), ["isOrganizer"] = true,
             ["singleValueExtendedProperties"] = props.DeepClone(),

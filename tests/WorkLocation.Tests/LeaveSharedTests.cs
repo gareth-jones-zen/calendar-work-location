@@ -14,7 +14,7 @@ public sealed class LeaveSharedTests : IDisposable
         time_zone = "GMT Standard Time"
         weeks_ahead = 1
         [office]
-        title = "Working from SBP"
+        title = "Working from HQ"
         [remote]
         title = "Working from home"
         """;
@@ -53,7 +53,7 @@ public sealed class LeaveSharedTests : IDisposable
         // A bank holiday known only by its subject.
         calendar.Items.Add(FakeCalendar.Event("Bank holiday (Boxing Day)", "2026-11-25T00:00", "2026-11-26T00:00", allDay: true, showAs: "oof"));
         // A day of leave, as People First writes it (timed, 00:00-23:59).
-        calendar.Items.Add(FakeCalendar.Event("Holiday (Principal Solutions Architect)", "2026-11-26T00:00", "2026-11-26T23:59", showAs: "oof"));
+        calendar.Items.Add(FakeCalendar.Event("Holiday (Example Role)", "2026-11-26T00:00", "2026-11-26T23:59", showAs: "oof"));
     }
 
     private (string[] Writes, string Plan, string Log) Run(string settings, string? baseFile = null)
@@ -89,7 +89,7 @@ public sealed class LeaveSharedTests : IDisposable
         Assert.Equal(["create 2026-11-23 Working from home free", "create 2026-11-27 Working from home free"], writes);
         Assert.Contains("bank holiday: Christmas Day", plan);
         Assert.Contains("bank holiday: Bank holiday (Boxing Day)", plan);
-        Assert.Contains("leave: Holiday (Principal Solutions Architect)", plan);
+        Assert.Contains("leave: Holiday (Example Role)", plan);
     }
 
     [Fact]
